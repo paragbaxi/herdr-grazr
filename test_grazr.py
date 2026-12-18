@@ -4911,6 +4911,78 @@ class KeepParkedCurrentTest(EnrolledPairFixture):
         self.assertEqual(self.store.parked["uuid-work"], login_blob("work-2"))
 
 
+class OwnAccountSessionTest(EnrolledPairFixture):
+    """A session started on an account of its own, its key handed to Claude
+    alone, while the machine stays on another (GRAZR_SESSION_ACCOUNT, set by
+    the fleet's `fleethost claude-as`). Its readings are that account's, so they
+    go under it; the machine's login is not this session's to park, and the
+    session can't be moved, so nothing it reads swaps the machine."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = FakeStore(
+            live=login_blob("work-2"),
+            parked={"uuid-work": login_blob("work-1"), "uuid-personal": login_blob("personal-1")},
+        )
+
+    def runtime(self):
+        return super().runtime()._replace(store=self.store)
+
+    def message(self, used, account="personal", session="s"):
+        payload = json.dumps({"session_id": session, "rate_limits": {"five_hour": {
+            "used_percentage": used,
+            "resets_at": int((datetime.now(timezone.utc) + timedelta(hours=2)).timestamp()),
+        }}})
+        return self.invoke(
+            lambda runtime: grazr.statusline(runtime, payload, detach=lambda: grazr.decide(runtime)),
+            GRAZR_SESSION_ACCOUNT=account,
+        )
+
+    def snapshot(self, identifier):
+        with open(os.path.join(self.state_dir, "accounts", identifier + ".json")) as handle:
+            return json.load(handle).get("snapshot")
+
+    def test_its_reading_lands_under_its_own_account_not_the_machines(self):
+        self.message(used=30)
+
+        self.assertEqual(self.snapshot("uuid-personal")[0]["remaining"], 70)
+        self.assertIsNone(self.snapshot("uuid-work"))
+
+    def test_a_reading_below_every_floor_never_swaps_the_machine(self):
+        for used in (95, 99):
+            self.message(used=used)
+
+        self.assertEqual(self.rotations, [])
+        self.assertEqual(self.snapshot("uuid-personal")[0]["remaining"], 1)
+
+    def test_the_machines_login_is_never_parked_from_it(self):
+        """The live login is the machine's, changed or not; parking it is the
+        machine's own sessions' to do."""
+        for _ in range(3):
+            self.message(used=10)
+
+        self.assertEqual([event for event in self.store.events if event[0] == "write_parked"], [])
+
+    def test_an_account_grazr_never_enrolled_records_nothing_and_says_so_once(self):
+        for _ in range(2):
+            self.message(used=10, account="stranger")
+
+        with open(os.path.join(self.state_dir, "grazr.log")) as handle:
+            logged = handle.read()
+        self.assertEqual(logged.count("stranger"), 1, logged)
+        self.assertEqual((self.snapshot("uuid-work"), self.snapshot("uuid-personal")), (None, None))
+        self.assertEqual(self.rotations, [])
+
+    def test_the_status_line_configured_before_is_still_shown(self):
+        with open(os.path.join(self.state_dir, "statusline.previous.json"), "w") as handle:
+            json.dump({"previous": {"type": "command", "command": "printf 'inner bar'"},
+                       "shim": "python3 grazr.py statusline"}, handle)
+
+        _, printed = self.message(used=10)
+
+        self.assertEqual(printed, "inner bar")
+
+
 class WrongLoginTest(unittest.TestCase):
     """A login is saved under an account's name only when it is that account's
     (2026-11-15: on the Mac, Claude's config was switched to ghee22 outside grazr

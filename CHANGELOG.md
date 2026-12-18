@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `GRAZR_SESSION_ACCOUNT` names the account of a session started on one of its
+  own while the machine stays on another. Its readings go under that account,
+  and its status line never parks the machine's login or swaps the machine
+  ([One session on an account of its own](README.md#one-session-on-an-account-of-its-own)).
+
 ### Fixed
 
 - A session stopped at the weekly limit and sent on after a limit reset no

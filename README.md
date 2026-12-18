@@ -454,6 +454,25 @@ ALERT_COMMAND="notify-send"
 A `/login` in Claude, as either account, brings the config and the login back
 in step.
 
+### One session on an account of its own
+
+A tool can start one Claude session on an account other than the machine's,
+handing Claude that account's key itself (`CLAUDE_CODE_OAUTH_TOKEN`, or
+`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` so it never sits in the environment),
+while every other pane stays on the machine's login. Claude keeps the key from
+its status line, so the tool names the account there too:
+
+```sh
+GRAZR_SESSION_ACCOUNT=personal
+```
+
+That session's readings then go under `personal`, an enrolled name, and
+nothing else happens from its status line: the live login is the machine's, so
+*grazr* never parks it from there, and the session can't be moved, so its
+reading never swaps the machine. A name that isn't enrolled records nothing
+and says so once in `grazr.log`. Without the name, a session on a key of its
+own reads as the machine's account, so a tool that hands one over sets both.
+
 ## What it will not do
 
 - Save one account's login under another's name. See

@@ -112,6 +112,10 @@ LOG = "grazr.log"
 # message of every pane.
 WRONG_LOGIN_FILE = "wrong-login.json"
 WRONG_LOGIN_AGAIN_SECONDS = 24 * 60 * 60
+# Names the account of a session started on one of its own, its key handed to
+# Claude alone while the machine stays on another (the fleet's
+# `fleethost claude-as`). The key never reaches the status line; this name does.
+SESSION_ACCOUNT_ENV = "GRAZR_SESSION_ACCOUNT"
 PREVIOUS_STATUSLINE = "statusline.previous.json"
 UNREADABLE_PENDING = "statusline.unreadable.json"
 # Only a live session can miss twice, so the armed set never needs to be large.
@@ -692,6 +696,9 @@ def statusline(runtime=None, payload=None, spawn=subprocess.run, detach=None):
 
     if not config.enabled:
         return 0
+    own = os.environ.get(SESSION_ACCOUNT_ENV)
+    if own:
+        return _record_own_account(runtime, payload, own)
     _keep_parked_current(runtime)
     limits = claude.statusline_limits(payload)
     if limits is None:
@@ -744,6 +751,32 @@ def statusline(runtime=None, payload=None, spawn=subprocess.run, detach=None):
         _report_unenrolled_active(state_dir, active)
         return 0
     (detach or (lambda: _detach_decide(state_dir)))()
+    return 0
+
+
+def _record_own_account(runtime, payload, name):
+    """The status line of a session on an account of its own (SESSION_ACCOUNT_ENV)
+    while the machine stays on another. Its reading is that account's, so it is
+    recorded under it, as a session on the machine's account records its own.
+    Nothing else: the live login is the machine's, so parking it is the machine's
+    sessions' to do, and the session can't be moved, so its reading never swaps
+    the machine."""
+    paths, _, state_dir, _ = runtime
+    account = next((entry.id for entry in accounts.load(paths, []) if entry.name == name), None)
+    if account is None:
+        line = "A session names %s as its own account, which is not enrolled, so its usage is not recorded" % name
+        if _announce_once(state_dir, "unenrolled-own:%s" % name, "grazr: account not enrolled", line):
+            _log(state_dir, datetime.now(timezone.utc), line)
+        return 0
+    limits = claude.statusline_limits(payload)
+    if limits is None:
+        return 0
+    now = datetime.now(timezone.utc)
+    with _file_lock(os.path.join(state_dir, "readings.lock"), wait=True):
+        previous = _latest_reading(paths, account)
+        _log_leftovers(state_dir, now, name, core.replaced(previous, limits, now))
+        previous, limits_now = _early_resets(runtime, payload, account, name, previous, limits, now)
+        accounts.record_snapshot(paths, account, core.merged(previous, limits_now, now))
     return 0
 
 
